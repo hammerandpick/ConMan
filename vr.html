@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="xr-spatial-tracking" content="true">
+    <meta name="theme-color" content="#101827">
+    <title>ConMan VR — connect your devices</title>
+    <link id="theme-link" rel="stylesheet" href="./css/theme-basic/styles.css">
+    <script src="./opso/aframe/dist/aframe-v1.8.0.min.js"></script>
+    <script src="./js/qr.js" defer></script>
+    <script src="./js/app.js?v=10" defer></script>
+    <script src="./js/theme.js" defer></script>
+    <style>
+        #vr-scene {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: -1;
+        }
+        .shell,
+        #theme-menu {
+            position: relative;
+            z-index: 2;
+        }
+        .vr-entry {
+            display: flex;
+            justify-content: center;
+            margin: 0 0 20px;
+        }
+        #enter-vr {
+            min-width: 180px;
+        }
+        #enter-vr[hidden] {
+            display: none;
+        }
+        .vr-only-hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body onload="initTheme()">
+    <a-scene
+        id="vr-scene"
+        embedded
+        vr-mode-ui="enabled: true"
+        renderer="antialias: true; colorManagement: true"
+        webxr="optionalFeatures: local-floor, bounded-floor, hand-tracking"
+        device-orientation-permission-ui="enabled: false">
+        <a-camera position="0 1.6 0">
+            <a-entity
+                cursor="rayOrigin: mouse"
+                raycaster="objects: .vr-control; far: 12">
+            </a-entity>
+        </a-camera>
+        <a-entity id="vr-room-info" position="0 3.15 -4.5">
+            <a-plane color="#182437" width="3.6" height="1.35" position="0 0 0" opacity="0.96"></a-plane>
+            <a-text id="vr-room-title" value="ConMan" align="center" position="0 0.38 0.01" width="3.2"></a-text>
+            <a-text id="vr-room-status" value="Waiting for devices" align="center" position="0 -0.05 0.01" width="2.8" color="#76e0bd"></a-text>
+            <a-text id="vr-room-code" value="" align="center" position="0 -0.38 0.01" width="2.4" color="#b6c4d5"></a-text>
+        </a-entity>
+        <a-entity id="vr-video-wall" position="0 0 -4.5">
+            <a-text id="vr-video-empty" value="Camera feeds appear here when cameras are enabled." align="center" position="0 1.7 0" width="4.5" color="#b6c4d5"></a-text>
+        </a-entity>
+        <a-text id="vr-video-status" value="" align="center" position="0 0.05 -4.5" width="4" color="#f0c77b"></a-text>
+        <a-entity id="vr-welcome-controls" position="0 1.05 -2.55">
+            <a-plane color="#182437" width="3.2" height="1.12" position="0 0 0" opacity="0.98"></a-plane>
+            <a-text value="ROOM CONTROLS" align="center" position="0 0.36 0.01" width="2.7" color="#76e0bd"></a-text>
+            <a-entity id="vr-create-room" class="vr-control" position="-0.78 -0.12 0.02"
+                geometry="primitive: plane; width: 1.35; height: 0.38"
+                material="color: #76e0bd"
+                text="value: Create room; align: center; width: 1.8; color: #10251f">
+            </a-entity>
+            <a-entity id="vr-open-room-code" class="vr-control" position="0.78 -0.12 0.02"
+                geometry="primitive: plane; width: 1.35; height: 0.38"
+                material="color: #202f43"
+                text="value: Enter code; align: center; width: 1.8; color: #eef3fb">
+            </a-entity>
+        </a-entity>
+        <a-entity id="vr-room-controls" position="0 1.05 -2.55" visible="false">
+            <a-plane color="#182437" width="3.6" height="1.25" position="0 0 0" opacity="0.98"></a-plane>
+            <a-text value="ROOM CONTROLS" align="center" position="0 0.44 0.01" width="2.8" color="#76e0bd"></a-text>
+            <a-entity id="vr-toggle-mic" class="vr-control" position="-1.25 0 0.02"
+                geometry="primitive: plane; width: 1.05; height: 0.42"
+                material="color: #202f43"
+                text="value: Mic off; align: center; width: 1.55; color: #eef3fb">
+            </a-entity>
+            <a-entity id="vr-toggle-camera" class="vr-control" position="0 0 0.02"
+                geometry="primitive: plane; width: 1.05; height: 0.42"
+                material="color: #202f43"
+                text="value: Camera off; align: center; width: 1.55; color: #eef3fb">
+            </a-entity>
+            <a-entity id="vr-open-menu" class="vr-control" position="1.25 0 0.02"
+                geometry="primitive: plane; width: 1.05; height: 0.42"
+                material="color: #202f43"
+                text="value: Room menu; align: center; width: 1.55; color: #eef3fb">
+            </a-entity>
+            <a-entity id="vr-toggle-server" class="vr-control" position="-0.65 -0.48 0.02"
+                geometry="primitive: plane; width: 1.25; height: 0.34"
+                material="color: #26364a"
+                text="value: Make Server; align: center; width: 1.65; color: #eef3fb">
+            </a-entity>
+            <a-entity id="vr-leave-room" class="vr-control" position="0.65 -0.48 0.02"
+                geometry="primitive: plane; width: 1.25; height: 0.34"
+                material="color: #432b31"
+                text="value: Leave room; align: center; width: 1.65; color: #ffc0c4">
+            </a-entity>
+        </a-entity>
+        <a-sky color="#101827"></a-sky>
+        <a-entity id="vr-floor" position="0 0 -2">
+            <a-circle position="0 0 0" rotation="-90 0 0" radius="4" color="#172438"></a-circle>
+        </a-entity>
+        <a-entity light="type: ambient; intensity: 0.8"></a-entity>
+        <a-entity light="type: directional; intensity: 0.5" position="1 4 2"></a-entity>
+        <a-entity laser-controls="hand: left" cursor="rayOrigin: entity; fuse: false" raycaster="objects: .vr-control; far: 12"></a-entity>
+        <a-entity laser-controls="hand: right" cursor="rayOrigin: entity; fuse: false" raycaster="objects: .vr-control; far: 12"></a-entity>
+        <a-entity hand-tracking-controls="hand: left" cursor="rayOrigin: entity; fuse: false" raycaster="objects: .vr-control; far: 12"></a-entity>
+        <a-entity hand-tracking-controls="hand: right" cursor="rayOrigin: entity; fuse: false" raycaster="objects: .vr-control; far: 12"></a-entity>
+    </a-scene>
+
+    <main class="shell">
+        <header class="brand">
+            <div class="brand-mark" aria-hidden="true">C</div>
+            <div>
+                <p class="eyebrow">PRIVATE, PEER-TO-PEER, VIRTUAL REALITY</p>
+                <h1>ConMan VR</h1>
+            </div>
+        </header>
+        <div class="vr-entry">
+            <button id="enter-vr" class="button button-primary" type="button" hidden>Enter VR</button>
+        </div>
+
+        <section id="welcome" class="card">
+            <p class="eyebrow">CONNECT YOUR DEVICES</p>
+            <h2>Share a connection, not an account.</h2>
+            <p class="intro">Create a room and invite up to five more devices by code or QR. Choose a Server device to relay room chat.</p>
+            <button id="create-room" class="button button-primary" type="button">Create a room 🏠</button>
+            <div class="divider"><span>or join a room</span></div>
+            <form id="join-form" class="join-form">
+                <label for="room-code">Room code</label>
+                <div class="join-controls">
+                    <input id="room-code" name="room-code" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" maxlength="8" placeholder="8-character code" required>
+                    <button class="button button-secondary" type="submit">Join 🚪</button>
+                </div>
+            </form>
+            <p id="entry-error" class="error" role="alert" hidden></p>
+        </section>
+
+        <section id="connection" class="connection-card" hidden>
+            <div class="connection-heading room-header-layer">
+                <div>
+                    <p class="eyebrow">YOUR ROOM</p>
+                    <h2 id="room-title">Room</h2>
+                </div>
+                <button id="open-room-menu" class="button button-secondary" type="button" aria-haspopup="dialog" aria-controls="room-menu">Room menu</button>
+            </div>
+
+            <aside class="participant-panel device-layer" aria-label="Devices in this room">
+                <p class="eyebrow">DEVICES IN ROOM</p>
+                <ul id="participant-list" class="participant-list"></ul>
+            </aside>
+
+            <section id="main-table" class="main-table-layer" aria-label="Main table">
+                <p class="eyebrow">MAIN TABLE</p>
+                <p id="connection-status" class="status" role="status" aria-live="polite">Starting connection…</p>
+                <div id="main-table-content" class="main-table-content">
+                    <div id="media-grid" class="media-grid" aria-label="Room video streams"></div>
+                    <p id="main-table-placeholder" class="main-table-placeholder">No cameras are active. This area can show images or shared content.</p>
+                    <img id="main-table-image" class="main-table-image" alt="Shared room content" hidden>
+                </div>
+                <div class="media-controls" aria-label="Your microphone and camera">
+                    <button id="toggle-audio" class="button button-secondary" type="button" aria-pressed="false">Enable microphone 🎤</button>
+                    <button id="toggle-video" class="button button-secondary" type="button" aria-pressed="false">Enable camera 📹</button>
+                </div>
+                <p class="media-help">Remote audio is muted until you unmute a device in the list.</p>
+                <div id="audio-playback" class="audio-playback" aria-hidden="true"></div>
+            </section>
+
+            <section class="chat-layer" aria-label="Room chat">
+                <p class="eyebrow">ROOM CHAT</p>
+                <div class="messages" id="messages" aria-live="polite" aria-label="Messages"></div>
+                <form id="message-form" class="message-form">
+                    <label class="sr-only" for="message-input">Message</label>
+                    <input id="message-input" name="message" type="text" maxlength="4000" placeholder="Write a message…" autocomplete="off" disabled required>
+                    <button id="send-message" class="button button-primary" type="submit" disabled>Send 📨</button>
+                </form>
+                <p id="connection-error" class="error" role="alert" hidden></p>
+            </section>
+
+            <dialog id="room-menu" class="room-menu room-menu-layer" aria-labelledby="room-menu-title">
+                <div class="room-menu-heading">
+                    <div>
+                        <p class="eyebrow">ROOM OPTIONS</p>
+                        <h3 id="room-menu-title">Room menu</h3>
+                    </div>
+                    <button id="close-room-menu" class="button button-quiet" type="button">Close</button>
+                </div>
+                <div class="room-code-row">
+                    <span id="room-code-display" class="room-code"></span>
+                    <button id="copy-code" class="button button-secondary" type="button">Copy ID</button>
+                </div>
+                <section class="invite-panel" aria-label="Room QR code">
+                    <canvas id="room-qr" role="img" aria-label="QR code for this room"></canvas>
+                    <div class="invite-details">
+                        <p class="eyebrow">SCAN TO JOIN</p>
+                        <p class="invite-description">Scan this code with your phone camera to open and join the room.</p>
+                        <a id="invite-link" class="invite-link"></a>
+                        <button id="copy-invite-link" class="button button-secondary" type="button">Copy invite link</button>
+                        <p id="invite-warning" class="invite-warning" role="status" hidden></p>
+                    </div>
+                </section>
+                <section class="server-setting" aria-label="Chat relay Server">
+                    <p class="eyebrow">CHAT RELAY</p>
+                    <p id="server-status" class="server-status" role="status">No Server is selected.</p>
+                    <button id="toggle-server" class="button button-secondary" type="button">Make this device the Server</button>
+                </section>
+                <section class="server-setting" aria-label="Device identity">
+                    <p class="eyebrow">DEVICE IDENTITY</p>
+                    <p class="server-status">This persistent browser ID and name are shared with the room over the JSON data channel.</p>
+                    <p class="server-status">Device ID: <code id="device-id-display"></code></p>
+                    <form id="device-identity-form">
+                        <label for="device-name">Device name</label>
+                        <input id="device-name" name="device-name" type="text" maxlength="40" autocomplete="name" required>
+                        <button class="button button-secondary" type="submit">Save device name</button>
+                    </form>
+                    <p id="device-identity-error" class="error" role="alert" hidden></p>
+                    <p id="device-identity-status" class="server-status" role="status" aria-live="polite"></p>
+                </section>
+                <section class="server-setting" aria-label="Shared JSON data">
+                    <p class="eyebrow">SHARED JSON DATA</p>
+                    <p class="server-status">The selected Server merges updates; otherwise the lowest-numbered device does. If the coordinator is unreachable for 30 seconds, the next available higher-numbered device takes over. Newer timestamps replace older values. Data is shared peer-to-peer and saved locally on each device every five minutes.</p>
+                    <form id="json-data-form">
+                        <label for="json-data-input">Update JSON</label>
+                        <textarea id="json-data-input" rows="5" maxlength="20000" placeholder='{"key":"status","timestamp":1730000000000,"value":{"ready":true}}' required></textarea>
+                        <button class="button button-secondary" type="submit">Send JSON update</button>
+                    </form>
+                    <p id="json-data-error" class="error" role="alert" hidden></p>
+                    <label for="json-data-output">Merged room data</label>
+                    <pre id="json-data-output" class="json-data-output">[]</pre>
+                    <div class="json-data-actions">
+                        <button id="save-json-local" class="button button-secondary" type="button">Save to this device</button>
+                        <button id="load-json-local" class="button button-secondary" type="button">Show saved data</button>
+                        <button id="export-json-file" class="button button-secondary" type="button">Export JSON file</button>
+                        <button id="import-json-file-button" class="button button-secondary" type="button">Import JSON file</button>
+                        <input id="import-json-file" type="file" accept=".json,application/json" hidden>
+                    </div>
+                    <div id="saved-json-history" class="saved-json-history" hidden>
+                        <ul id="saved-json-list" class="saved-json-list" aria-label="Saved data snapshots"></ul>
+                    </div>
+                    <p id="json-data-status" class="server-status" role="status" aria-live="polite"></p>
+                </section>
+                <div class="room-menu-actions">
+                    <button id="leave-room" class="button button-danger" type="button" title="When clicked the room will be deleted">Close room</button>
+                </div>
+            </dialog>
+        </section>
+
+        <footer>Up to 6 devices. Each device needs a modern browser and an internet connection.</footer>
+    </main>
+    <section id="theme-menu" class="card" aria-label="Theme menu">
+        <data id="theme-menu-state" value="basic"></data>
+        <form id="theme-form" class="theme-form">
+            <label for="theme-input">Choose a theme</label>
+            <input list="themes" id="theme-input" name="theme" value="basic" onfocus="this.value=''" oninput="setTheme(this.value)" autocomplete="off" required>
+            <datalist id="themes">
+                <option value="basic">Basic</option>
+                <option value="medieval">Medieval</option>
+            </datalist>
+        </form>
+    </section>
+    <script>
+        (function () {
+            const scene = document.querySelector("#vr-scene");
+            const enterVrButton = document.querySelector("#enter-vr");
+            const vrTitle = document.querySelector("#vr-room-title");
+            const vrStatus = document.querySelector("#vr-room-status");
+            const vrCode = document.querySelector("#vr-room-code");
+            const welcomeControls = document.querySelector("#vr-welcome-controls");
+            const roomControls = document.querySelector("#vr-room-controls");
+            const micControl = document.querySelector("#vr-toggle-mic");
+            const cameraControl = document.querySelector("#vr-toggle-camera");
+            const serverControl = document.querySelector("#vr-toggle-server");
+            const mediaGrid = document.querySelector("#media-grid");
+            const videoWall = document.querySelector("#vr-video-wall");
+            const videoEmpty = document.querySelector("#vr-video-empty");
+            const videoStatus = document.querySelector("#vr-video-status");
+            const vrVideoPanels = new Map();
+            let nextVrVideoId = 0;
+
+            function setVrText(entity, text) {
+                if (entity) entity.setAttribute("text", "value", text);
+            }
+
+            function syncVrVideoWall() {
+                if (!mediaGrid || !videoWall) return;
+                const videos = Array.from(mediaGrid.querySelectorAll(".video-tile video"));
+                const activeVideos = new Set(videos);
+
+                for (const [video, panel] of vrVideoPanels) {
+                    if (!activeVideos.has(video)) {
+                        panel.remove();
+                        vrVideoPanels.delete(video);
+                    }
+                }
+
+                videos.forEach((video, index) => {
+                    if (!video.id) {
+                        nextVrVideoId++;
+                        video.id = `conman-vr-video-${nextVrVideoId}`;
+                    }
+
+                    let panel = vrVideoPanels.get(video);
+                    if (!panel) {
+                        panel = document.createElement("a-entity");
+                        const screen = document.createElement("a-video");
+                        const caption = document.createElement("a-text");
+                        screen.setAttribute("width", "1.4");
+                        screen.setAttribute("height", "0.84");
+                        screen.setAttribute("material", "shader: flat; side: double");
+                        caption.setAttribute("align", "center");
+                        caption.setAttribute("width", "2");
+                        caption.setAttribute("position", "0 -0.5 0.01");
+                        caption.setAttribute("color", "#eef3fb");
+                        panel.append(screen, caption);
+                        videoWall.append(panel);
+                        vrVideoPanels.set(video, panel);
+                    }
+
+                    const screen = panel.querySelector("a-video");
+                    const caption = panel.querySelector("a-text");
+                    screen.setAttribute("src", `#${video.id}`);
+                    caption.setAttribute("value", video.closest(".video-tile").querySelector("figcaption").textContent);
+                    panel.setAttribute("position", `${index % 2 === 0 ? -2.15 : 2.15} ${2.15 - Math.floor(index / 2) * 1.05} 0`);
+                });
+
+                videoEmpty.setAttribute("visible", videos.length ? "false" : "true");
+            }
+
+            function updateVrRoomInfo() {
+                if (!vrTitle || !vrStatus || !vrCode) return;
+                const title = document.querySelector("#room-title");
+                const status = document.querySelector("#connection-status");
+                const code = document.querySelector("#room-code-display");
+                const welcome = document.querySelector("#welcome");
+                const roomIsVisible = !welcome.hidden;
+                vrTitle.setAttribute("value", title ? title.textContent : "ConMan");
+                vrStatus.setAttribute(
+                    "value",
+                    status ? status.textContent : "Waiting for devices"
+                );
+                vrCode.setAttribute("value", code && code.textContent ? `Room ${code.textContent}` : "");
+                welcomeControls.setAttribute("visible", roomIsVisible ? "true" : "false");
+                roomControls.setAttribute("visible", roomIsVisible ? "false" : "true");
+
+                const micButton = document.querySelector("#toggle-audio");
+                const cameraButton = document.querySelector("#toggle-video");
+                const serverButton = document.querySelector("#toggle-server");
+                setVrText(micControl, micButton ? micButton.textContent.replace("Enable ", "").replace("Disable ", "") : "Mic");
+                setVrText(cameraControl, cameraButton ? cameraButton.textContent.replace("Enable ", "").replace("Disable ", "") : "Camera");
+                if (serverButton) {
+                    setVrText(serverControl, serverButton.textContent.trim().startsWith("Make") ? "Make Server" : "Remove Server");
+                }
+                syncVrVideoWall();
+            }
+
+            async function updateVrSupport() {
+                let supported = false;
+                if (navigator.xr && navigator.xr.isSessionSupported) {
+                    try {
+                        supported = await navigator.xr.isSessionSupported("immersive-vr");
+                    } catch (error) {
+                        supported = false;
+                    }
+                }
+                enterVrButton.hidden = !supported;
+            }
+
+            enterVrButton.addEventListener("click", function () {
+                if (!scene) return;
+                if (scene.is && scene.is("vr-mode") && typeof scene.exitVR === "function") {
+                    scene.exitVR();
+                } else if (typeof scene.enterVR === "function") {
+                    scene.enterVR();
+                }
+            });
+
+            function vrActivate(selector) {
+                const element = document.querySelector(selector);
+                if (element) element.click();
+            }
+
+            document.querySelector("#vr-create-room").addEventListener("click", function () {
+                vrActivate("#create-room");
+            });
+            document.querySelector("#vr-open-room-code").addEventListener("click", function () {
+                const roomCodeInput = document.querySelector("#room-code");
+                if (roomCodeInput) {
+                    roomCodeInput.focus();
+                    roomCodeInput.select();
+                }
+            });
+            document.querySelector("#vr-toggle-mic").addEventListener("click", function () {
+                vrActivate("#toggle-audio");
+            });
+            document.querySelector("#vr-toggle-camera").addEventListener("click", function () {
+                vrActivate("#toggle-video");
+            });
+            document.querySelector("#vr-open-menu").addEventListener("click", function () {
+                vrActivate("#open-room-menu");
+            });
+            document.querySelector("#vr-toggle-server").addEventListener("click", function () {
+                vrActivate("#toggle-server");
+            });
+            document.querySelector("#vr-leave-room").addEventListener("click", function () {
+                vrActivate("#leave-room");
+            });
+
+            scene.addEventListener("enter-vr", function () {
+                enterVrButton.textContent = "Exit VR";
+                videoStatus.setAttribute("value", "");
+                syncVrVideoWall();
+                for (const video of mediaGrid.querySelectorAll(".video-tile video")) {
+                    video.play().catch(function (error) {
+                        console.error("Could not resume a room video in VR.", error);
+                        videoStatus.setAttribute("value", "A video could not start. Check camera permissions and try again.");
+                    });
+                }
+            });
+            scene.addEventListener("exit-vr", function () {
+                enterVrButton.textContent = "Enter VR";
+            });
+
+            updateVrRoomInfo();
+            updateVrSupport();
+            new MutationObserver(syncVrVideoWall).observe(mediaGrid, {
+                childList: true,
+                subtree: true,
+                characterData: true
+            });
+            new MutationObserver(updateVrRoomInfo).observe(document.body, {
+                childList: true,
+                subtree: true,
+                characterData: true
+            });
+        }());
+    </script>
+</body>
+</html>
