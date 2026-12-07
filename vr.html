@@ -55,12 +55,16 @@
                 raycaster="objects: .vr-control; far: 12">
             </a-entity>
         </a-camera>
-        <a-entity id="vr-room-info" position="0 1.8 -3">
+        <a-entity id="vr-room-info" position="0 3.15 -4.5">
             <a-plane color="#182437" width="3.6" height="1.35" position="0 0 0" opacity="0.96"></a-plane>
             <a-text id="vr-room-title" value="ConMan" align="center" position="0 0.38 0.01" width="3.2"></a-text>
             <a-text id="vr-room-status" value="Waiting for devices" align="center" position="0 -0.05 0.01" width="2.8" color="#76e0bd"></a-text>
             <a-text id="vr-room-code" value="" align="center" position="0 -0.38 0.01" width="2.4" color="#b6c4d5"></a-text>
         </a-entity>
+        <a-entity id="vr-video-wall" position="0 0 -4.5">
+            <a-text id="vr-video-empty" value="Camera feeds appear here when cameras are enabled." align="center" position="0 1.7 0" width="4.5" color="#b6c4d5"></a-text>
+        </a-entity>
+        <a-text id="vr-video-status" value="" align="center" position="0 0.05 -4.5" width="4" color="#f0c77b"></a-text>
         <a-entity id="vr-welcome-controls" position="0 1.05 -2.55">
             <a-plane color="#182437" width="3.2" height="1.12" position="0 0 0" opacity="0.98"></a-plane>
             <a-text value="ROOM CONTROLS" align="center" position="0 0.36 0.01" width="2.7" color="#76e0bd"></a-text>
@@ -266,9 +270,60 @@
             const micControl = document.querySelector("#vr-toggle-mic");
             const cameraControl = document.querySelector("#vr-toggle-camera");
             const serverControl = document.querySelector("#vr-toggle-server");
+            const mediaGrid = document.querySelector("#media-grid");
+            const videoWall = document.querySelector("#vr-video-wall");
+            const videoEmpty = document.querySelector("#vr-video-empty");
+            const videoStatus = document.querySelector("#vr-video-status");
+            const vrVideoPanels = new Map();
+            let nextVrVideoId = 0;
 
             function setVrText(entity, text) {
                 if (entity) entity.setAttribute("text", "value", text);
+            }
+
+            function syncVrVideoWall() {
+                if (!mediaGrid || !videoWall) return;
+                const videos = Array.from(mediaGrid.querySelectorAll(".video-tile video"));
+                const activeVideos = new Set(videos);
+
+                for (const [video, panel] of vrVideoPanels) {
+                    if (!activeVideos.has(video)) {
+                        panel.remove();
+                        vrVideoPanels.delete(video);
+                    }
+                }
+
+                videos.forEach((video, index) => {
+                    if (!video.id) {
+                        nextVrVideoId++;
+                        video.id = `conman-vr-video-${nextVrVideoId}`;
+                    }
+
+                    let panel = vrVideoPanels.get(video);
+                    if (!panel) {
+                        panel = document.createElement("a-entity");
+                        const screen = document.createElement("a-video");
+                        const caption = document.createElement("a-text");
+                        screen.setAttribute("width", "1.4");
+                        screen.setAttribute("height", "0.84");
+                        screen.setAttribute("material", "shader: flat; side: double");
+                        caption.setAttribute("align", "center");
+                        caption.setAttribute("width", "2");
+                        caption.setAttribute("position", "0 -0.5 0.01");
+                        caption.setAttribute("color", "#eef3fb");
+                        panel.append(screen, caption);
+                        videoWall.append(panel);
+                        vrVideoPanels.set(video, panel);
+                    }
+
+                    const screen = panel.querySelector("a-video");
+                    const caption = panel.querySelector("a-text");
+                    screen.setAttribute("src", `#${video.id}`);
+                    caption.setAttribute("value", video.closest(".video-tile").querySelector("figcaption").textContent);
+                    panel.setAttribute("position", `${index % 2 === 0 ? -2.15 : 2.15} ${2.15 - Math.floor(index / 2) * 1.05} 0`);
+                });
+
+                videoEmpty.setAttribute("visible", videos.length ? "false" : "true");
             }
 
             function updateVrRoomInfo() {
@@ -295,6 +350,7 @@
                 if (serverButton) {
                     setVrText(serverControl, serverButton.textContent.trim().startsWith("Make") ? "Make Server" : "Remove Server");
                 }
+                syncVrVideoWall();
             }
 
             async function updateVrSupport() {
@@ -351,6 +407,14 @@
 
             scene.addEventListener("enter-vr", function () {
                 enterVrButton.textContent = "Exit VR";
+                videoStatus.setAttribute("value", "");
+                syncVrVideoWall();
+                for (const video of mediaGrid.querySelectorAll(".video-tile video")) {
+                    video.play().catch(function (error) {
+                        console.error("Could not resume a room video in VR.", error);
+                        videoStatus.setAttribute("value", "A video could not start. Check camera permissions and try again.");
+                    });
+                }
             });
             scene.addEventListener("exit-vr", function () {
                 enterVrButton.textContent = "Enter VR";
@@ -358,6 +422,11 @@
 
             updateVrRoomInfo();
             updateVrSupport();
+            new MutationObserver(syncVrVideoWall).observe(mediaGrid, {
+                childList: true,
+                subtree: true,
+                characterData: true
+            });
             new MutationObserver(updateVrRoomInfo).observe(document.body, {
                 childList: true,
                 subtree: true,

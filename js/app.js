@@ -318,7 +318,7 @@ function desiredMediaDirection(kind) {
 
 function updateMediaTile(id, stream) {
     let tile = mediaTiles.get(id);
-    const videoTrack = stream && stream.getVideoTracks().find(track => track.readyState === "live" && track.enabled && !track.muted);
+    const videoTrack = stream && stream.getVideoTracks().find(track => track.readyState === "live");
     if (!videoTrack) {
         if (tile) {
             tile.figure.remove();
