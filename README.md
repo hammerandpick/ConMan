@@ -37,3 +37,6 @@ The QR code is generated in the browser and contains the room invite URL; it is 
 The room workspace separates the device list, main table, and chat into responsive layout layers. The main table can show active video and provides an image/content area for future room features; the room menu remains a separate overlay.
 
 The app uses a public STUN server for direct connection setup. Some networks block direct peer-to-peer traffic; production deployments that need broader network compatibility should configure a TURN relay and restrict its credentials and usage. Serve the app over HTTPS and apply normal web-server rate limits and disk quotas before exposing it publicly.
+
+## Submodules
+This has submodule A-Frame added from @aframevr/aframe into folder opso/aframe
