@@ -23,6 +23,11 @@ const messageInput = document.querySelector("#message-input");
 const sendButton = document.querySelector("#send-message");
 const serverStatus = document.querySelector("#server-status");
 const serverButton = document.querySelector("#toggle-server");
+const deviceIdentityForm = document.querySelector("#device-identity-form");
+const deviceNameInput = document.querySelector("#device-name");
+const deviceIdDisplay = document.querySelector("#device-id-display");
+const deviceIdentityStatus = document.querySelector("#device-identity-status");
+const deviceIdentityError = document.querySelector("#device-identity-error");
 const jsonDataForm = document.querySelector("#json-data-form");
 const jsonDataInput = document.querySelector("#json-data-input");
 const jsonDataOutput = document.querySelector("#json-data-output");
@@ -33,6 +38,8 @@ const savedJsonList = document.querySelector("#saved-json-list");
 const importJsonFile = document.querySelector("#import-json-file");
 
 const ROOM_AUTOSAVE_PREFIX = "conman:room-autosave:";
+const DEVICE_ID_STORAGE_KEY = "conman:device-id";
+const DEVICE_NAME_STORAGE_KEY = "conman:device-name";
 const MAX_ROOM_DATA_BYTES = 64 * 1024;
 const MAX_DATA_CHANNEL_MESSAGE_BYTES = 64 * 1024;
 const DATA_BATCH_TARGET_BYTES = 48 * 1024;
@@ -48,6 +55,8 @@ const mediaTiles = new Map();
 let roomCode = "";
 let token = "";
 let memberId = "";
+let deviceId = "";
+let deviceName = "";
 let memberOrder = 0;
 let pollCursor = 0;
 let polling = false;
@@ -128,11 +137,49 @@ async function joinRoom(event) {
     }
 }
 
+function createPersistentDeviceId() {
+    if (!window.crypto || typeof window.crypto.getRandomValues !== "function") {
+        throw new Error("This browser cannot securely create a persistent device ID.");
+    }
+    if (typeof window.crypto.randomUUID === "function") return window.crypto.randomUUID();
+
+    const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function loadDeviceIdentity(order) {
+    let id = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (id === null) {
+        id = createPersistentDeviceId();
+        localStorage.setItem(DEVICE_ID_STORAGE_KEY, id);
+    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+        throw new Error("The saved device ID is invalid. Clear this browser's ConMan device data to create a new ID.");
+    }
+
+    let name = localStorage.getItem(DEVICE_NAME_STORAGE_KEY);
+    if (name === null) {
+        name = `Device ${order}`;
+        localStorage.setItem(DEVICE_NAME_STORAGE_KEY, name);
+    }
+    name = name.trim();
+    if (name.length === 0 || name.length > 40) {
+        throw new Error("The saved device name must be between 1 and 40 characters. Update it in the room menu.");
+    }
+    return { id, name };
+}
+
 function enterRoom(result) {
+    const identity = loadDeviceIdentity(result.memberOrder);
     roomEpoch++;
     roomCode = result.room;
     token = result.token;
     memberId = result.memberId;
+    deviceId = identity.id;
+    deviceName = identity.name;
     memberOrder = result.memberOrder;
     pollCursor = result.cursor;
     serverId = result.serverId || null;
@@ -163,6 +210,10 @@ function enterRoom(result) {
     mediaGrid.replaceChildren();
     audioPlayback.replaceChildren();
     roomCodeDisplay.textContent = roomCode;
+    deviceIdDisplay.textContent = deviceId;
+    deviceNameInput.value = deviceName;
+    deviceIdentityStatus.textContent = "";
+    clearError(deviceIdentityError);
     renderRoomInvite();
     document.querySelector("#room-title").textContent = "Waiting for devices";
     welcome.hidden = true;
@@ -605,6 +656,7 @@ function setupDataChannel(id, channel) {
     channel.onopen = () => {
         updateConnectionStatus();
         synchronizeRoomDataWithPeer(id);
+        publishDeviceIdentity();
     };
     channel.onclose = updateConnectionStatus;
     channel.onmessage = event => {
@@ -639,7 +691,10 @@ function setupDataChannel(id, channel) {
         }
     };
     updateConnectionStatus();
-    if (channel.readyState === "open") synchronizeRoomDataWithPeer(id);
+    if (channel.readyState === "open") {
+        synchronizeRoomDataWithPeer(id);
+        publishDeviceIdentity();
+    }
 }
 
 function adoptRemoteTransceivers(peer) {
@@ -1125,6 +1180,43 @@ function mergeRoomData(updates) {
     return accepted;
 }
 
+function publishDeviceIdentity() {
+    if (!roomCode || !memberId || !deviceId || !deviceName) return false;
+    const key = `device:${deviceId}`;
+    const existing = mergedRoomData.find(record => record.key === key);
+    if (existing && existing.value && existing.value.id === deviceId && existing.value.name === deviceName) {
+        return true;
+    }
+
+    const updates = [{
+        key,
+        timestamp: Math.max(Date.now(), existing ? existing.timestamp + 1 : 0),
+        value: { id: deviceId, name: deviceName }
+    }];
+    const coordinatorId = getDataCoordinatorId();
+    if (!coordinatorId) return false;
+    if (coordinatorId === memberId) {
+        try {
+            const accepted = mergeRoomData(updates);
+            if (accepted > 0) broadcastRoomDataState();
+            return true;
+        } catch (error) {
+            showError(deviceIdentityError, `Could not share this device's identity: ${error.message}`);
+            return false;
+        }
+    }
+
+    const coordinator = peerConnections.get(coordinatorId);
+    if (!coordinator || !coordinator.channel || coordinator.channel.readyState !== "open") return false;
+    try {
+        sendRoomDataUpdates(coordinatorId, updates);
+        return true;
+    } catch (error) {
+        showError(deviceIdentityError, `Could not share this device's identity: ${error.message}`);
+        return false;
+    }
+}
+
 function splitDataRecords(records, messageType, fieldName) {
     const batches = [];
     let batch = [];
@@ -1367,6 +1459,29 @@ async function sendJsonData(event) {
     }
 }
 
+function saveDeviceIdentity(event) {
+    event.preventDefault();
+    clearError(deviceIdentityError);
+    deviceIdentityStatus.textContent = "";
+    const name = deviceNameInput.value.trim();
+    if (name.length === 0 || name.length > 40) {
+        showError(deviceIdentityError, "Enter a device name between 1 and 40 characters.");
+        return;
+    }
+    try {
+        localStorage.setItem(DEVICE_NAME_STORAGE_KEY, name);
+    } catch (error) {
+        showError(deviceIdentityError, `Could not save this device's name in browser storage: ${error.message}`);
+        return;
+    }
+    deviceName = name;
+    deviceNameInput.value = name;
+    const published = publishDeviceIdentity();
+    deviceIdentityStatus.textContent = published
+        ? "Device name saved and shared with the room."
+        : "Device name saved on this browser. It will be shared when the coordinator is connected.";
+}
+
 function sendMessage(event) {
     event.preventDefault();
     const text = messageInput.value.trim();
@@ -1477,6 +1592,7 @@ jsonDataForm.addEventListener("submit", sendJsonData);
 document.querySelector("#open-room-menu").addEventListener("click", () => roomMenu.showModal());
 document.querySelector("#close-room-menu").addEventListener("click", () => roomMenu.close());
 document.querySelector("#leave-room").addEventListener("click", leaveRoom);
+deviceIdentityForm.addEventListener("submit", saveDeviceIdentity);
 document.querySelector("#save-json-local").addEventListener("click", saveMergedDataToLocalStorage);
 document.querySelector("#load-json-local").addEventListener("click", loadMergedDataFromLocalStorage);
 document.querySelector("#export-json-file").addEventListener("click", exportMergedDataToFile);

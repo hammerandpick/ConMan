@@ -10,7 +10,7 @@
     <link id="theme-link" rel="stylesheet" href="./css/theme-basic/styles.css">
     <script src="./opso/aframe/dist/aframe-v1.8.0.min.js"></script>
     <script src="./js/qr.js" defer></script>
-    <script src="./js/app.js?v=9" defer></script>
+    <script src="./js/app.js?v=10" defer></script>
     <script src="./js/theme.js" defer></script>
     <style>
         #vr-scene {
@@ -124,8 +124,8 @@
         <header class="brand">
             <div class="brand-mark" aria-hidden="true">C</div>
             <div>
-                <p class="eyebrow">PRIVATE, PEER-TO-PEER</p>
-                <h1>ConMan</h1>
+                <p class="eyebrow">PRIVATE, PEER-TO-PEER, VIRTUAL REALITY</p>
+                <h1>ConMan VR</h1>
             </div>
         </header>
         <div class="vr-entry">
@@ -215,6 +215,18 @@
                     <p class="eyebrow">CHAT RELAY</p>
                     <p id="server-status" class="server-status" role="status">No Server is selected.</p>
                     <button id="toggle-server" class="button button-secondary" type="button">Make this device the Server</button>
+                </section>
+                <section class="server-setting" aria-label="Device identity">
+                    <p class="eyebrow">DEVICE IDENTITY</p>
+                    <p class="server-status">This persistent browser ID and name are shared with the room over the JSON data channel.</p>
+                    <p class="server-status">Device ID: <code id="device-id-display"></code></p>
+                    <form id="device-identity-form">
+                        <label for="device-name">Device name</label>
+                        <input id="device-name" name="device-name" type="text" maxlength="40" autocomplete="name" required>
+                        <button class="button button-secondary" type="submit">Save device name</button>
+                    </form>
+                    <p id="device-identity-error" class="error" role="alert" hidden></p>
+                    <p id="device-identity-status" class="server-status" role="status" aria-live="polite"></p>
                 </section>
                 <section class="server-setting" aria-label="Shared JSON data">
                     <p class="eyebrow">SHARED JSON DATA</p>
