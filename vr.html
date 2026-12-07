@@ -36,6 +36,9 @@
         #enter-vr[hidden] {
             display: none;
         }
+        .vr-only-hidden {
+            display: none;
+        }
     </style>
 </head>
 <body onload="initTheme()">
@@ -46,11 +49,60 @@
         renderer="antialias: true; colorManagement: true"
         webxr="optionalFeatures: local-floor, bounded-floor, hand-tracking"
         device-orientation-permission-ui="enabled: false">
+        <a-camera position="0 1.6 0">
+            <a-entity
+                cursor="rayOrigin: mouse"
+                raycaster="objects: .vr-control; far: 12">
+            </a-entity>
+        </a-camera>
         <a-entity id="vr-room-info" position="0 1.8 -3">
             <a-plane color="#182437" width="3.6" height="1.35" position="0 0 0" opacity="0.96"></a-plane>
             <a-text id="vr-room-title" value="ConMan" align="center" position="0 0.38 0.01" width="3.2"></a-text>
             <a-text id="vr-room-status" value="Waiting for devices" align="center" position="0 -0.05 0.01" width="2.8" color="#76e0bd"></a-text>
             <a-text id="vr-room-code" value="" align="center" position="0 -0.38 0.01" width="2.4" color="#b6c4d5"></a-text>
+        </a-entity>
+        <a-entity id="vr-welcome-controls" position="0 1.05 -2.55">
+            <a-plane color="#182437" width="3.2" height="1.12" position="0 0 0" opacity="0.98"></a-plane>
+            <a-text value="ROOM CONTROLS" align="center" position="0 0.36 0.01" width="2.7" color="#76e0bd"></a-text>
+            <a-entity id="vr-create-room" class="vr-control" position="-0.78 -0.12 0.02"
+                geometry="primitive: plane; width: 1.35; height: 0.38"
+                material="color: #76e0bd"
+                text="value: Create room; align: center; width: 1.8; color: #10251f">
+            </a-entity>
+            <a-entity id="vr-open-room-code" class="vr-control" position="0.78 -0.12 0.02"
+                geometry="primitive: plane; width: 1.35; height: 0.38"
+                material="color: #202f43"
+                text="value: Enter code; align: center; width: 1.8; color: #eef3fb">
+            </a-entity>
+        </a-entity>
+        <a-entity id="vr-room-controls" position="0 1.05 -2.55" visible="false">
+            <a-plane color="#182437" width="3.6" height="1.25" position="0 0 0" opacity="0.98"></a-plane>
+            <a-text value="ROOM CONTROLS" align="center" position="0 0.44 0.01" width="2.8" color="#76e0bd"></a-text>
+            <a-entity id="vr-toggle-mic" class="vr-control" position="-1.25 0 0.02"
+                geometry="primitive: plane; width: 1.05; height: 0.42"
+                material="color: #202f43"
+                text="value: Mic off; align: center; width: 1.55; color: #eef3fb">
+            </a-entity>
+            <a-entity id="vr-toggle-camera" class="vr-control" position="0 0 0.02"
+                geometry="primitive: plane; width: 1.05; height: 0.42"
+                material="color: #202f43"
+                text="value: Camera off; align: center; width: 1.55; color: #eef3fb">
+            </a-entity>
+            <a-entity id="vr-open-menu" class="vr-control" position="1.25 0 0.02"
+                geometry="primitive: plane; width: 1.05; height: 0.42"
+                material="color: #202f43"
+                text="value: Room menu; align: center; width: 1.55; color: #eef3fb">
+            </a-entity>
+            <a-entity id="vr-toggle-server" class="vr-control" position="-0.65 -0.48 0.02"
+                geometry="primitive: plane; width: 1.25; height: 0.34"
+                material="color: #26364a"
+                text="value: Make Server; align: center; width: 1.65; color: #eef3fb">
+            </a-entity>
+            <a-entity id="vr-leave-room" class="vr-control" position="0.65 -0.48 0.02"
+                geometry="primitive: plane; width: 1.25; height: 0.34"
+                material="color: #432b31"
+                text="value: Leave room; align: center; width: 1.65; color: #ffc0c4">
+            </a-entity>
         </a-entity>
         <a-sky color="#101827"></a-sky>
         <a-entity id="vr-floor" position="0 0 -2">
@@ -58,8 +110,10 @@
         </a-entity>
         <a-entity light="type: ambient; intensity: 0.8"></a-entity>
         <a-entity light="type: directional; intensity: 0.5" position="1 4 2"></a-entity>
-        <a-entity laser-controls="hand: left"></a-entity>
-        <a-entity laser-controls="hand: right"></a-entity>
+        <a-entity laser-controls="hand: left" cursor="rayOrigin: entity; fuse: false" raycaster="objects: .vr-control; far: 12"></a-entity>
+        <a-entity laser-controls="hand: right" cursor="rayOrigin: entity; fuse: false" raycaster="objects: .vr-control; far: 12"></a-entity>
+        <a-entity hand-tracking-controls="hand: left" cursor="rayOrigin: entity; fuse: false" raycaster="objects: .vr-control; far: 12"></a-entity>
+        <a-entity hand-tracking-controls="hand: right" cursor="rayOrigin: entity; fuse: false" raycaster="objects: .vr-control; far: 12"></a-entity>
     </a-scene>
 
     <main class="shell">
@@ -207,18 +261,40 @@
             const vrTitle = document.querySelector("#vr-room-title");
             const vrStatus = document.querySelector("#vr-room-status");
             const vrCode = document.querySelector("#vr-room-code");
+            const welcomeControls = document.querySelector("#vr-welcome-controls");
+            const roomControls = document.querySelector("#vr-room-controls");
+            const micControl = document.querySelector("#vr-toggle-mic");
+            const cameraControl = document.querySelector("#vr-toggle-camera");
+            const serverControl = document.querySelector("#vr-toggle-server");
+
+            function setVrText(entity, text) {
+                if (entity) entity.setAttribute("text", "value", text);
+            }
 
             function updateVrRoomInfo() {
                 if (!vrTitle || !vrStatus || !vrCode) return;
                 const title = document.querySelector("#room-title");
                 const status = document.querySelector("#connection-status");
                 const code = document.querySelector("#room-code-display");
+                const welcome = document.querySelector("#welcome");
+                const roomIsVisible = !welcome.hidden;
                 vrTitle.setAttribute("value", title ? title.textContent : "ConMan");
                 vrStatus.setAttribute(
                     "value",
                     status ? status.textContent : "Waiting for devices"
                 );
                 vrCode.setAttribute("value", code && code.textContent ? `Room ${code.textContent}` : "");
+                welcomeControls.setAttribute("visible", roomIsVisible ? "true" : "false");
+                roomControls.setAttribute("visible", roomIsVisible ? "false" : "true");
+
+                const micButton = document.querySelector("#toggle-audio");
+                const cameraButton = document.querySelector("#toggle-video");
+                const serverButton = document.querySelector("#toggle-server");
+                setVrText(micControl, micButton ? micButton.textContent.replace("Enable ", "").replace("Disable ", "") : "Mic");
+                setVrText(cameraControl, cameraButton ? cameraButton.textContent.replace("Enable ", "").replace("Disable ", "") : "Camera");
+                if (serverButton) {
+                    setVrText(serverControl, serverButton.textContent.trim().startsWith("Make") ? "Make Server" : "Remove Server");
+                }
             }
 
             async function updateVrSupport() {
@@ -240,6 +316,37 @@
                 } else if (typeof scene.enterVR === "function") {
                     scene.enterVR();
                 }
+            });
+
+            function vrActivate(selector) {
+                const element = document.querySelector(selector);
+                if (element) element.click();
+            }
+
+            document.querySelector("#vr-create-room").addEventListener("click", function () {
+                vrActivate("#create-room");
+            });
+            document.querySelector("#vr-open-room-code").addEventListener("click", function () {
+                const roomCodeInput = document.querySelector("#room-code");
+                if (roomCodeInput) {
+                    roomCodeInput.focus();
+                    roomCodeInput.select();
+                }
+            });
+            document.querySelector("#vr-toggle-mic").addEventListener("click", function () {
+                vrActivate("#toggle-audio");
+            });
+            document.querySelector("#vr-toggle-camera").addEventListener("click", function () {
+                vrActivate("#toggle-video");
+            });
+            document.querySelector("#vr-open-menu").addEventListener("click", function () {
+                vrActivate("#open-room-menu");
+            });
+            document.querySelector("#vr-toggle-server").addEventListener("click", function () {
+                vrActivate("#toggle-server");
+            });
+            document.querySelector("#vr-leave-room").addEventListener("click", function () {
+                vrActivate("#leave-room");
             });
 
             scene.addEventListener("enter-vr", function () {
