@@ -3,8 +3,6 @@
 const welcome = document.querySelector("#welcome");
 const connection = document.querySelector("#connection");
 const roomMenu = document.querySelector("#room-menu");
-const entryError = document.querySelector("#entry-error");
-const connectionError = document.querySelector("#connection-error");
 const connectionStatus = document.querySelector("#connection-status");
 const participantList = document.querySelector("#participant-list");
 const mediaGrid = document.querySelector("#media-grid");
@@ -27,34 +25,24 @@ const deviceIdentityForm = document.querySelector("#device-identity-form");
 const deviceNameInput = document.querySelector("#device-name");
 const deviceIdDisplay = document.querySelector("#device-id-display");
 const deviceIdentityStatus = document.querySelector("#device-identity-status");
-const deviceIdentityError = document.querySelector("#device-identity-error");
 const jsonDataForm = document.querySelector("#json-data-form");
 const jsonDataInput = document.querySelector("#json-data-input");
 const jsonDataOutput = document.querySelector("#json-data-output");
-const jsonDataError = document.querySelector("#json-data-error");
 const jsonDataStatus = document.querySelector("#json-data-status");
 const savedJsonHistory = document.querySelector("#saved-json-history");
 const savedJsonList = document.querySelector("#saved-json-list");
 const importJsonFile = document.querySelector("#import-json-file");
 const statusBar = document.querySelector("#status-bar");
+const roomQrGenerator = new QRCodeGenerator();
+const scene = document.querySelector('a-scene');
 
-const DATA_COORDINATOR_TIMEOUT = 30 * 1000;
-
-const peerConnections = new Map();
-const localTracks = { audio: null, video: null };
 const localMediaPending = new Set();
 const remoteMuted = new Set();
 const mediaTiles = new Map();
 
 let polling = false;
-let coordinatorLastHeartbeatAt = 0;
-let coordinatorHeartbeatTimer = null;
-let coordinatorHealthTimer = null;
-let coordinatorFailoverPending = false;
-let nextCoordinatorFailoverAttemptAt = 0;
 let localMediaStream = null;
-let roomEpoch = 0;
-let myConManClass = new cmClass();
+let myConManClass = new cConnectionManager();
 
 myConManClass.onRoomDataChanged = data => {
     /*
@@ -66,32 +54,33 @@ myConManClass.onRoomDataChanged = data => {
 myConManClass.onJsonDataStatus = message => {
     jsonDataStatus.textContent = message;
 };
-myConManClass.onConnectionError = showConnectionError;
+myConManClass.onConnectionError = showError;
 myConManClass.onDeviceIdentityError = error => {
-    showError(deviceIdentityError, `Could not share this device's identity: ${error.message}`);
+    showError(statusBar, `Could not share this device's identity: ${error.message}`);
 };
-myConManClass.onCoordinatorHeartbeat = timestamp => {
-    coordinatorLastHeartbeatAt = timestamp;
-};
-myConManClass.loadRoomDataForEntry = myConManClass.loadLocalRoomData;
 myConManClass.onRoomDataRestoreError = error => {
-    showError(jsonDataError, `Could not restore data saved on this device: ${error.message}`);
+    showError(statusBar, `Could not restore data saved on this device: ${error.message}`);
 };
 myConManClass.onRoomEntered = handleRoomEntered;
+myConManClass.createPeer = createPeer;
+myConManClass.setupPeerDataChannel = setupDataChannel;
+myConManClass.onCoordinatorFailoverUpdated = updateServerControls;
 myConManClass.sendPeerMessage = (id, serializedMessage) => {
-    const peer = peerConnections.get(id);
+    const peer = myConManClass.peerConnections.get(id);
     if (!peer || !peer.channel || peer.channel.readyState !== "open") {
         throw new Error(`${myConManClass.getParticipantLabel(id)} is not connected for data sharing.`);
     }
     peer.channel.send(serializedMessage);
 };
-myConManClass.getOpenPeerIds = () => [...peerConnections]
+myConManClass.getOpenPeerIds = () => [...myConManClass.peerConnections]
     .filter(([, peer]) => peer.channel && peer.channel.readyState === "open")
     .map(([id]) => id);
 
 function showError(element, message) {
+    console.error(message);
     element.textContent = message;
     element.hidden = false;
+    window.setTimeout(() => clearError(element), 10000);
 }
 
 function clearError(element) {
@@ -101,31 +90,26 @@ function clearError(element) {
 
 async function joinRoom(event) {
     event.preventDefault();
-    clearError(entryError);
     try {
         await myConManClass.joinRoom(roomCodeInput.value);
     } catch (error) {
-        showError(entryError, error.message);
+        showError(statusBar, error.message);
     }
 }
 
 async function createRoom() {
-    clearError(entryError);
     try {
         await myConManClass.createRoom();
     } catch (error) {
-        showError(entryError, error.message);
+        showError(statusBar, error.message);
     }
 }
 
 function handleRoomEntered() {
-    coordinatorLastHeartbeatAt = myConManClass.coordinatorLastHeartbeatAt;
-    roomEpoch = myConManClass.roomEpoch;
-
     messages.replaceChildren();
     renderRoomData(myConManClass.mergedRoomData);
     jsonDataInput.value = "";
-    peerConnections.clear();
+    myConManClass.peerConnections.clear();
     remoteMuted.clear();
     mediaTiles.clear();
     mediaGrid.replaceChildren();
@@ -134,7 +118,6 @@ function handleRoomEntered() {
     deviceIdDisplay.textContent = myConManClass.deviceId;
     deviceNameInput.value = myConManClass.deviceName;
     deviceIdentityStatus.textContent = "";
-    clearError(deviceIdentityError);
     renderRoomInvite();
     document.querySelector("#room-title").textContent = "Waiting for devices";
     welcome.hidden = true;
@@ -147,7 +130,7 @@ function handleRoomEntered() {
     updateConnectionStatus();
     polling = true;
     myConManClass.startRoomAutosave();
-    startCoordinatorMonitoring();
+    myConManClass.startCoordinatorMonitoring();
     pollLoop();
 }
 
@@ -161,7 +144,7 @@ function renderRoomInvite() {
     clearError(inviteWarning);
 
     try {
-        window.renderRoomQr(roomQr, url.href);
+        roomQrGenerator.render(roomQr, url.href);
         roomQr.setAttribute("aria-label", `QR code to join room ${myConManClass.roomCode}`);
     } catch (error) {
         showError(inviteWarning, error.message);
@@ -186,7 +169,7 @@ function renderParticipants() {
         const muteButton = document.createElement("button");
         const isCurrentMember = member.id === myConManClass.memberId;
         const isServer = member.id === myConManClass.serverId;
-        const peer = peerConnections.get(member.id);
+        const peer = myConManClass.peerConnections.get(member.id);
         const connected = peer && peer.channel && peer.channel.readyState === "open";
 
         details.className = "participant-details";
@@ -198,7 +181,7 @@ function renderParticipants() {
         muteButton.type = "button";
         muteButton.className = "button button-quiet participant-mute";
         if (isCurrentMember) {
-            const microphoneOn = localTracks.audio !== null;
+            const microphoneOn = myConManClass.localTracks.audio !== null;
             muteButton.textContent = microphoneOn ? "Mute mic" : "Enable mic";
             muteButton.setAttribute("aria-label", microphoneOn ? "Mute your microphone" : "Enable your microphone");
             muteButton.setAttribute("aria-pressed", String(microphoneOn));
@@ -243,16 +226,16 @@ async function setServerRole() {
             body: { enabled }
         });
         myConManClass.serverId = result.serverId || null;
-        updateDataCoordinator(result.dataCoordinatorId || myConManClass.serverId || myConManClass.getLowestOrderMemberId());
+        myConManClass.setDataCoordinator(result.dataCoordinatorId || myConManClass.serverId || myConManClass.getLowestOrderMemberId());
         updateServerControls();
         renderParticipants();
         updateConnectionStatus();
         if (myConManClass.getDataCoordinatorId() !== previousCoordinatorId) {
-            coordinatorLastHeartbeatAt = Date.now();
+            myConManClass.coordinatorLastHeartbeatAt = Date.now();
             myConManClass.synchronizeRoomData();
         }
     } catch (error) {
-        showConnectionError(error);
+        showError(error);
     } finally {
         updateServerControls();
     }
@@ -264,15 +247,11 @@ function updateMediaControls() {
         { button: toggleVideoButton, kind: "video", label: "camera" }
     ];
     for (const { button, kind, label } of controls) {
-        const active = localTracks[kind] !== null;
+        const active = myConManClass.localTracks[kind] !== null;
         button.textContent = active ? `Turn ${label} off` : `Enable ${label}`;
         button.setAttribute("aria-pressed", String(active));
         button.disabled = localMediaPending.has(kind);
     }
-}
-
-function desiredMediaDirection(kind) {
-    return localTracks[kind] ? "sendrecv" : "recvonly";
 }
 
 function updateMediaTile(id, stream) {
@@ -308,7 +287,7 @@ function renderMediaTiles() {
     let hasVideo = false;
     for (const member of myConManClass.members.values()) {
         const isLocal = member.id === myConManClass.memberId;
-        const peer = peerConnections.get(member.id);
+        const peer = myConManClass.peerConnections.get(member.id);
         const stream = isLocal ? localMediaStream : peer ? peer.remoteStream : null;
 
         if (!isLocal && peer) {
@@ -322,7 +301,7 @@ function renderMediaTiles() {
             if (peer.audioElement.srcObject !== stream) {
                 peer.audioElement.srcObject = stream;
                 if (!peer.audioElement.muted && stream && stream.getAudioTracks().length > 0) {
-                    peer.audioElement.play().catch(showConnectionError);
+                    peer.audioElement.play().catch(showError);
                 }
             }
         }
@@ -344,27 +323,19 @@ function toggleRemoteAudio(id) {
     } else {
         remoteMuted.add(id);
     }
-    const peer = peerConnections.get(id);
+    const peer = myConManClass.peerConnections.get(id);
     if (peer && peer.audioElement) {
         peer.audioElement.muted = remoteMuted.has(id);
         if (!peer.audioElement.muted && peer.audioElement.srcObject) {
-            peer.audioElement.play().catch(showConnectionError);
+            peer.audioElement.play().catch(showError);
         }
     }
     renderParticipants();
 }
 
-async function syncPeerMedia(peer) {
-    await Promise.all(["audio", "video"].map(async kind => {
-        const transceiver = peer.transceivers[kind];
-        await transceiver.sender.replaceTrack(localTracks[kind]);
-        transceiver.direction = desiredMediaDirection(kind);
-    }));
-}
-
-async function replaceLocalTrack(kind, nextTrack, epoch = roomEpoch) {
-    const currentTrack = localTracks[kind];
-    const activePeers = [...peerConnections.values()].filter(peer => peer.transceivers);
+async function replaceLocalTrack(kind, nextTrack, epoch = myConManClass.roomEpoch) {
+    const currentTrack = myConManClass.localTracks[kind];
+    const activePeers = [...myConManClass.peerConnections.values()].filter(peer => peer.transceivers);
     try {
         await Promise.all(activePeers.map(peer => peer.transceivers[kind].sender.replaceTrack(nextTrack)));
     } catch (error) {
@@ -377,27 +348,27 @@ async function replaceLocalTrack(kind, nextTrack, epoch = roomEpoch) {
         }));
         throw error;
     }
-    if (epoch !== roomEpoch || !myConManClass.roomCode) {
+    if (epoch !== myConManClass.roomEpoch || !myConManClass.roomCode) {
         if (nextTrack) nextTrack.stop();
         return false;
     }
 
     if (currentTrack && localMediaStream) localMediaStream.removeTrack(currentTrack);
-    localTracks[kind] = nextTrack;
+    myConManClass.localTracks[kind] = nextTrack;
     if (nextTrack) {
         if (!localMediaStream) localMediaStream = new MediaStream();
         localMediaStream.addTrack(nextTrack);
     }
     if (currentTrack) currentTrack.stop();
     const renegotiations = [];
-    for (const [id, peer] of peerConnections) {
+    for (const [id, peer] of myConManClass.peerConnections) {
         const transceiver = peer.transceivers && peer.transceivers[kind];
         if (!transceiver) continue;
-        const direction = desiredMediaDirection(kind);
+        const direction = myConManClass.desiredMediaDirection(kind);
         if (transceiver.direction === direction) continue;
         transceiver.direction = direction;
         if (peer.connection.localDescription || peer.connection.remoteDescription) {
-            renegotiations.push(requestPeerNegotiation(id, peer));
+            renegotiations.push(myConManClass.requestPeerNegotiation(id, peer));
         }
     }
     await Promise.all(renegotiations);
@@ -409,12 +380,12 @@ async function replaceLocalTrack(kind, nextTrack, epoch = roomEpoch) {
 
 async function toggleLocalMedia(kind) {
     if (localMediaPending.has(kind)) return;
-    const epoch = roomEpoch;
+    const epoch = myConManClass.roomEpoch;
     localMediaPending.add(kind);
     updateMediaControls();
     renderParticipants();
     try {
-        if (localTracks[kind]) {
+        if (myConManClass.localTracks[kind]) {
             await replaceLocalTrack(kind, null, epoch);
             return;
         }
@@ -425,7 +396,7 @@ async function toggleLocalMedia(kind) {
             audio: kind === "audio",
             video: kind === "video"
         });
-        if (epoch !== roomEpoch || !myConManClass.roomCode) {
+        if (epoch !== myConManClass.roomEpoch || !myConManClass.roomCode) {
             stream.getTracks().forEach(track => track.stop());
             return;
         }
@@ -441,12 +412,12 @@ async function toggleLocalMedia(kind) {
             throw error;
         }
         track.addEventListener("ended", () => {
-            if (localTracks[kind] === track) {
-                replaceLocalTrack(kind, null, epoch).catch(showConnectionError);
+            if (myConManClass.localTracks[kind] === track) {
+                replaceLocalTrack(kind, null, epoch).catch(showError);
             }
         }, { once: true });
     } catch (error) {
-        showConnectionError(error);
+        showError(error);
     } finally {
         localMediaPending.delete(kind);
         updateMediaControls();
@@ -456,8 +427,8 @@ async function toggleLocalMedia(kind) {
 
 function stopLocalMedia() {
     for (const kind of ["audio", "video"]) {
-        const track = localTracks[kind];
-        localTracks[kind] = null;
+        const track = myConManClass.localTracks[kind];
+        myConManClass.localTracks[kind] = null;
         if (track) {
             if (localMediaStream) localMediaStream.removeTrack(track);
             track.stop();
@@ -470,7 +441,7 @@ function stopLocalMedia() {
 function updateConnectionStatus() {
     const otherMembers = [...myConManClass.members.keys()].filter(id => id !== myConManClass.memberId);
     const connected = otherMembers.filter(id => {
-        const peer = peerConnections.get(id);
+        const peer = myConManClass.peerConnections.get(id);
         return peer && peer.channel && peer.channel.readyState === "open";
     }).length;
 
@@ -487,8 +458,8 @@ function updateConnectionStatus() {
     }
 
     const anyOpenChannel = myConManClass.serverId && myConManClass.serverId !== myConManClass.memberId
-        ? Boolean(peerConnections.get(myConManClass.serverId) && peerConnections.get(myConManClass.serverId).channel && peerConnections.get(myConManClass.serverId).channel.readyState === "open")
-        : [...peerConnections.values()].some(peer => peer.channel && peer.channel.readyState === "open");
+        ? Boolean(myConManClass.peerConnections.get(myConManClass.serverId) && myConManClass.peerConnections.get(myConManClass.serverId).channel && myConManClass.peerConnections.get(myConManClass.serverId).channel.readyState === "open")
+        : [...myConManClass.peerConnections.values()].some(peer => peer.channel && peer.channel.readyState === "open");
     messageInput.disabled = !anyOpenChannel;
     sendButton.disabled = !anyOpenChannel;
     renderParticipants();
@@ -510,11 +481,11 @@ function createPeer(member) {
     };
     if (myConManClass.memberOrder < member.order) {
         peer.transceivers = {
-            audio: connection.addTransceiver("audio", { direction: desiredMediaDirection("audio") }),
-            video: connection.addTransceiver("video", { direction: desiredMediaDirection("video") })
+            audio: connection.addTransceiver("audio", { direction: myConManClass.desiredMediaDirection("audio") }),
+            video: connection.addTransceiver("video", { direction: myConManClass.desiredMediaDirection("video") })
         };
     }
-    peerConnections.set(member.id, peer);
+    myConManClass.peerConnections.set(member.id, peer);
     remoteMuted.add(member.id);
     peer.connection.ontrack = event => {
         if (event.streams.length > 0) {
@@ -531,12 +502,12 @@ function createPeer(member) {
 
     peer.connection.onicecandidate = event => {
         if (event.candidate) {
-            sendSignal(member.id, "candidate", event.candidate.toJSON()).catch(showConnectionError);
+            myConManClass.sendSignal(member.id, "candidate", event.candidate.toJSON()).catch(showError);
         }
     };
     peer.connection.onconnectionstatechange = () => {
         if (peer.connection.connectionState === "failed") {
-            showConnectionError(new Error(`Could not connect to ${myConManClass.getParticipantLabel(member.id)}. This network may require a TURN relay.`));
+            showError(new Error(`Could not connect to ${myConManClass.getParticipantLabel(member.id)}. This network may require a TURN relay.`));
         }
         updateConnectionStatus();
     };
@@ -544,21 +515,8 @@ function createPeer(member) {
     return peer;
 }
 
-function ensurePeer(member) {
-    let peer = peerConnections.get(member.id);
-    if (!peer) {
-        peer = createPeer(member);
-        if (myConManClass.memberOrder < member.order) {
-            const channel = peer.connection.createDataChannel("messages");
-            setupDataChannel(member.id, channel);
-            startOffer(member.id, peer).catch(showConnectionError);
-        }
-    }
-    return peer;
-}
-
 function setupDataChannel(id, channel) {
-    const peer = peerConnections.get(id);
+    const peer = myConManClass.peerConnections.get(id);
     if (!peer || peer.channel === channel) return;
     peer.channel = channel;
     channel.onopen = () => {
@@ -571,7 +529,7 @@ function setupDataChannel(id, channel) {
         try {
             myConManClass.handleDataChannelMessage(id, event.data);
         } catch {
-            showConnectionError(new Error("Received an invalid message from another device."));
+            showError(new Error("Received an invalid message from another device."));
         }
     };
     updateConnectionStatus();
@@ -581,90 +539,9 @@ function setupDataChannel(id, channel) {
     }
 }
 
-function adoptRemoteTransceivers(peer) {
-    const transceivers = peer.connection.getTransceivers();
-    const audio = transceivers.find(transceiver => transceiver.mid !== null && transceiver.receiver.track.kind === "audio");
-    const video = transceivers.find(transceiver => transceiver.mid !== null && transceiver.receiver.track.kind === "video");
-    if (!audio || !video) {
-        throw new Error("The browser did not negotiate the room's audio and video channels.");
-    }
-    peer.transceivers = { audio, video };
-}
-
-async function startOffer(id, peer) {
-    peer.offerPending = true;
-    await createPendingOffer(id, peer);
-}
-
-async function requestPeerNegotiation(id, peer) {
-    if (myConManClass.memberOrder < myConManClass.members.get(id).order) {
-        peer.offerPending = true;
-        await createPendingOffer(id, peer);
-        return;
-    }
-    await sendSignal(id, "renegotiate", {});
-}
-
-async function createPendingOffer(id, peer) {
-    if (!peer.offerPending || peer.offerInProgress || peer.connection.signalingState !== "stable") return;
-    peer.offerPending = false;
-    peer.offerInProgress = true;
-    try {
-        await syncPeerMedia(peer);
-        const offer = await peer.connection.createOffer();
-        await peer.connection.setLocalDescription(offer);
-        await sendSignal(id, "offer", { sdp: offer.sdp });
-    } finally {
-        peer.offerInProgress = false;
-    }
-}
-
-async function sendSignal(to, type, payload) {
-    await myConManClass.api("signal", {
-        method: "POST",
-        query: `&room=${encodeURIComponent(myConManClass.roomCode)}`,
-        body: { to, type, payload }
-    });
-}
-
-async function handleSignal(signal) {
-    const member = myConManClass.members.get(signal.from);
-    if (!member) return;
-    const peer = ensurePeer(member);
-
-    if (signal.type === "offer" && member.order < myConManClass.memberOrder) {
-        await peer.connection.setRemoteDescription({ type: "offer", sdp: signal.payload.sdp });
-        adoptRemoteTransceivers(peer);
-        await syncPeerMedia(peer);
-        await flushCandidates(peer);
-        const answer = await peer.connection.createAnswer();
-        await peer.connection.setLocalDescription(answer);
-        await sendSignal(member.id, "answer", { sdp: answer.sdp });
-    } else if (signal.type === "answer" && member.order > myConManClass.memberOrder) {
-        await peer.connection.setRemoteDescription({ type: "answer", sdp: signal.payload.sdp });
-        await flushCandidates(peer);
-        await createPendingOffer(member.id, peer);
-    } else if (signal.type === "renegotiate" && member.order > myConManClass.memberOrder) {
-        peer.offerPending = true;
-        await createPendingOffer(member.id, peer);
-    } else if (signal.type === "candidate") {
-        if (peer.connection.remoteDescription) {
-            await peer.connection.addIceCandidate(signal.payload);
-        } else {
-            peer.pendingCandidates.push(signal.payload);
-        }
-    }
-}
-
-async function flushCandidates(peer) {
-    while (peer.pendingCandidates.length) {
-        await peer.connection.addIceCandidate(peer.pendingCandidates.shift());
-    }
-}
-
 function reconcileMembers(roster) {
     const nextMembers = new Map(roster.map(member => [member.id, member]));
-    for (const [id, peer] of peerConnections) {
+    for (const [id, peer] of myConManClass.peerConnections) {
         if (!nextMembers.has(id)) {
             peer.connection.close();
             if (peer.audioElement) {
@@ -676,7 +553,7 @@ function reconcileMembers(roster) {
             if (tile) tile.figure.remove();
             mediaTiles.delete(id);
             remoteMuted.delete(id);
-            peerConnections.delete(id);
+            myConManClass.peerConnections.delete(id);
         }
     }
     myConManClass.members = nextMembers;
@@ -684,68 +561,11 @@ function reconcileMembers(roster) {
         myConManClass.serverId = null;
     }
     for (const member of myConManClass.members.values()) {
-        if (member.id !== myConManClass.memberId) ensurePeer(member);
+        if (member.id !== myConManClass.memberId) myConManClass.ensurePeer(member);
     }
     renderMediaTiles();
     updateServerControls();
     updateConnectionStatus();
-}
-
-function updateDataCoordinator(coordinatorId) {
-    const previousCoordinatorId = myConManClass.getDataCoordinatorId();
-    myConManClass.setDataCoordinator(coordinatorId);
-    coordinatorLastHeartbeatAt = myConManClass.coordinatorLastHeartbeatAt;
-    if (previousCoordinatorId !== myConManClass.getDataCoordinatorId()) {
-        coordinatorFailoverPending = false;
-        nextCoordinatorFailoverAttemptAt = 0;
-    }
-}
-
-function startCoordinatorMonitoring() {
-    stopCoordinatorMonitoring();
-    myConManClass.broadcastCoordinatorHeartbeat();
-    coordinatorHeartbeatTimer = setInterval(() => myConManClass.broadcastCoordinatorHeartbeat(), DATA_COORDINATOR_HEARTBEAT_INTERVAL);
-    coordinatorHealthTimer = setInterval(checkCoordinatorHealth, 1000);
-}
-
-function stopCoordinatorMonitoring() {
-    if (coordinatorHeartbeatTimer !== null) {
-        clearInterval(coordinatorHeartbeatTimer);
-        coordinatorHeartbeatTimer = null;
-    }
-    if (coordinatorHealthTimer !== null) {
-        clearInterval(coordinatorHealthTimer);
-        coordinatorHealthTimer = null;
-    }
-}
-
-function checkCoordinatorHealth() {
-    const coordinatorId = myConManClass.getDataCoordinatorId();
-    if (!coordinatorId || coordinatorId === myConManClass.memberId) return;
-    if (!coordinatorLastHeartbeatAt) coordinatorLastHeartbeatAt = Date.now();
-    if (Date.now() - coordinatorLastHeartbeatAt < DATA_COORDINATOR_TIMEOUT
-        || coordinatorFailoverPending || Date.now() < nextCoordinatorFailoverAttemptAt) return;
-
-    coordinatorFailoverPending = true;
-    myConManClass.api("coordinator-failover", {
-        method: "POST",
-        query: `&room=${encodeURIComponent(myConManClass.roomCode)}`,
-        body: { coordinatorId }
-    }).then(result => {
-        const previousCoordinatorId = myConManClass.getDataCoordinatorId();
-        updateDataCoordinator(result.dataCoordinatorId || null);
-        if (myConManClass.getDataCoordinatorId() === previousCoordinatorId) {
-            coordinatorLastHeartbeatAt = Date.now();
-            nextCoordinatorFailoverAttemptAt = Date.now() + 5000;
-        }
-        updateServerControls();
-        if (myConManClass.getDataCoordinatorId() !== previousCoordinatorId) myConManClass.synchronizeRoomData();
-    }).catch(error => {
-        nextCoordinatorFailoverAttemptAt = Date.now() + 5000;
-        showConnectionError(error);
-    }).finally(() => {
-        coordinatorFailoverPending = false;
-    });
 }
 
 async function pollLoop() {
@@ -758,31 +578,29 @@ async function pollLoop() {
             if (!polling || myConManClass.roomCode !== currentRoom) return;
             const previousCoordinatorId = myConManClass.getDataCoordinatorId();
             myConManClass.serverId = result.serverId || null;
-            updateDataCoordinator(result.dataCoordinatorId || null);
+            myConManClass.setDataCoordinator(result.dataCoordinatorId || null);
             reconcileMembers(result.members);
             if (myConManClass.getDataCoordinatorId() !== previousCoordinatorId) myConManClass.synchronizeRoomData();
             for (const event of result.events) {
                 try {
-                    await handleSignal(event);
+                    await myConManClass.handleSignal(event);
                 } catch (error) {
-                    showConnectionError(error);
+                    showError(error);
                 }
             }
             myConManClass.pollCursor = result.cursor;
             myConManClass.broadcastCoordinatorHeartbeat();
-            checkCoordinatorHealth();
+            myConManClass.checkCoordinatorHealth();
         } catch (error) {
             if (polling && myConManClass.roomCode === currentRoom) {
                 setStatus(error.message);
                 if (error.status === 403) {
                     polling = false;
                     myConManClass.stopRoomAutosave();
-                    stopCoordinatorMonitoring();
-                    roomEpoch++;
+                    myConManClass.stopCoordinatorMonitoring();
                     closePeerConnections();
                     stopLocalMedia();
                     myConManClass.leaveRoom();
-                    roomEpoch = myConManClass.roomEpoch;
                     roomCodeInput.value = currentRoom;
                     myConManClass.memberId = "";
                     myConManClass.memberOrder = 0;
@@ -793,15 +611,13 @@ async function pollLoop() {
                     welcome.hidden = false;
                     document.querySelector(".shell").classList.remove("has-room");
                     renderParticipants();
-                    clearError(connectionError);
-                    showError(entryError, "This device was removed after 5 minutes of inactivity. Rejoin using the room code.");
+                    showError(statusBar, "This device was removed after 5 minutes of inactivity. Rejoin using the room code.");
                     return;
                 }
                 if (error.status === 404 || error.status === 410) {
                     polling = false;
                     myConManClass.stopRoomAutosave();
-                    stopCoordinatorMonitoring();
-                    roomEpoch++;
+                    myConManClass.stopCoordinatorMonitoring();
                     closePeerConnections();
                     myConManClass.members = new Map();
                     stopLocalMedia();
@@ -820,10 +636,6 @@ async function pollLoop() {
 function setStatus(message) {
     connectionStatus.textContent = message;
     connectionStatus.classList.remove("is-connected");
-}
-
-function showConnectionError(error) {
-    showError(connectionError, error instanceof Error ? error.message : "The connection could not be completed.");
 }
 
 myConManClass.onNewChatMessage = chatMessages => {
@@ -847,14 +659,10 @@ myConManClass.onNewChatMessage = chatMessages => {
 }
 
 function renderRoomData(data) {
-    const formattedData = JSON.stringify(data, null, 2);
+    const formattedData = myConManClass.jsonData.formatMergedData(data);
     if (formattedData !== jsonDataOutput.textContent) {
         jsonDataOutput.textContent = formattedData;
     }
-}
-
-function getMergedDataForExport() {
-    return JSON.stringify(JSON.parse(jsonDataOutput.textContent), null, 2);
 }
 
 function renderSavedSnapshots(snapshots) {
@@ -872,7 +680,7 @@ function renderSavedSnapshots(snapshots) {
         const heading = document.createElement("div");
         heading.className = "saved-json-heading";
         const summary = document.createElement("span");
-        const timestamp = snapshot.legacyKey ? myConManClass.latestRecordTimestamp(snapshot.data) : snapshot.savedAt;
+        const timestamp = snapshot.legacyKey ? myConManClass.jsonData.latestRecordTimestamp(snapshot.data) : snapshot.savedAt;
         const date = timestamp === null ? null : new Date(timestamp);
         const dateText = !date || Number.isNaN(date.getTime()) ? "date unavailable" : date.toLocaleString();
         const dateLabel = snapshot.autoKey
@@ -884,7 +692,7 @@ function renderSavedSnapshots(snapshots) {
         importButton.className = "button button-secondary";
         importButton.type = "button";
         importButton.textContent = "Import to this room";
-        importButton.addEventListener("click", () => importMergedDataText(JSON.stringify(snapshot.data)));
+        importButton.addEventListener("click", () => importMergedDataText(myConManClass.jsonData.formatMergedData(snapshot.data)));
         heading.append(summary, importButton);
 
         const details = document.createElement("details");
@@ -892,7 +700,7 @@ function renderSavedSnapshots(snapshots) {
         detailsSummary.textContent = "View saved records";
         const preview = document.createElement("pre");
         preview.className = "saved-json-preview";
-        preview.textContent = JSON.stringify(snapshot.data, null, 2);
+        preview.textContent = myConManClass.jsonData.formatMergedData(snapshot.data);
         details.append(detailsSummary, preview);
         item.append(heading, details);
         savedJsonList.append(item);
@@ -900,52 +708,40 @@ function renderSavedSnapshots(snapshots) {
 }
 
 async function importMergedDataText(text) {
-    clearError(jsonDataError);
     jsonDataStatus.textContent = "";
     try {
-        jsonDataStatus.textContent = myConManClass.importRoomData(JSON.parse(text));
+        const data = myConManClass.jsonData.parseImportData(text);
+        jsonDataStatus.textContent = myConManClass.importRoomData(data);
     } catch (error) {
-        showError(jsonDataError, error.message);
+        showError(statusBar, error.message);
     }
 }
 
 function saveMergedDataToLocalStorage() {
-    clearError(jsonDataError);
     jsonDataStatus.textContent = "";
     try {
-        const snapshots = myConManClass.readSavedSnapshots().filter(snapshot => !snapshot.autoKey);
-        const legacyKeys = snapshots.map(snapshot => snapshot.legacyKey).filter(Boolean);
-        snapshots.push({
-            room: myConManClass.roomCode,
-            savedAt: Date.now(),
-            data: JSON.parse(getMergedDataForExport())
-        });
-        snapshots.sort((a, b) => b.savedAt - a.savedAt);
-        localStorage.setItem(SAVED_DATA_KEY, JSON.stringify(snapshots));
-        for (const key of legacyKeys) localStorage.removeItem(key);
-        renderSavedSnapshots(myConManClass.readSavedSnapshots());
+        myConManClass.jsonData.saveMergedDataSnapshot(myConManClass.roomCode, myConManClass.mergedRoomData);
+        renderSavedSnapshots(myConManClass.jsonData.readSavedSnapshots());
         jsonDataStatus.textContent = "Merged room data saved in this browser.";
     } catch (error) {
-        showError(jsonDataError, `Could not save data in browser storage: ${error.message}`);
+        showError(statusBar, `Could not save data in browser storage: ${error.message}`);
     }
 }
 
 async function loadMergedDataFromLocalStorage() {
-    clearError(jsonDataError);
     jsonDataStatus.textContent = "";
     try {
-        const snapshots = myConManClass.readSavedSnapshots();
+        const snapshots = myConManClass.jsonData.readSavedSnapshots();
         renderSavedSnapshots(snapshots);
         jsonDataStatus.textContent = `Showing ${snapshots.length} saved ${snapshots.length === 1 ? "snapshot" : "snapshots"}, newest first.`;
     } catch (error) {
-        showError(jsonDataError, `Could not read browser storage: ${error.message}`);
+        showError(statusBar, `Could not read browser storage: ${error.message}`);
     }
 }
 
 async function exportMergedDataToFile() {
-    clearError(jsonDataError);
     jsonDataStatus.textContent = "";
-    const content = getMergedDataForExport();
+    const content = myConManClass.jsonData.formatMergedData();
     const fileName = `conman-${myConManClass.roomCode}-merged-data.json`;
     try {
         if (typeof window.showSaveFilePicker === "function") {
@@ -966,7 +762,7 @@ async function exportMergedDataToFile() {
         }
         jsonDataStatus.textContent = "Merged room data exported to a JSON file.";
     } catch (error) {
-        showError(jsonDataError, `Could not export the JSON file: ${error.message}`);
+        showError(statusBar, `Could not export the JSON file: ${error.message}`);
     }
 }
 
@@ -977,38 +773,35 @@ async function handleMergedDataFileImport() {
     try {
         await importMergedDataText(await file.text());
     } catch (error) {
-        showError(jsonDataError, `Could not read the selected file: ${error.message}`);
+        showError(statusBar, `Could not read the selected file: ${error.message}`);
     }
 }
 
 async function sendJsonData(event) {
     event.preventDefault();
-    clearError(jsonDataError);
     let updates;
     try {
-        const parsed = JSON.parse(jsonDataInput.value);
-        updates = Array.isArray(parsed) ? parsed : [parsed];
+        updates = myConManClass.jsonData.parseImportData(jsonDataInput.value, true);
     } catch {
-        showError(jsonDataError, "Enter valid JSON.");
+        showError(statusBar, "Enter valid JSON.");
         return;
     }
     try {
         jsonDataStatus.textContent = myConManClass.importRoomData(updates);
         jsonDataInput.value = "";
     } catch (error) {
-        showError(jsonDataError, error.message);
+        showError(statusBar, error.message);
     }
 }
 
 function saveDeviceIdentity(event) {
     event.preventDefault();
-    clearError(deviceIdentityError);
     deviceIdentityStatus.textContent = "";
     let name;
     try {
         name = myConManClass.saveDeviceName(deviceNameInput.value);
     } catch (error) {
-        showError(deviceIdentityError, error.message);
+        showError(statusBar, error.message);
         return;
     }
     deviceNameInput.value = name;
@@ -1024,7 +817,7 @@ function sendMessage(event) {
     try {
         result = myConManClass.sendChatMessage(messageInput.value);
     } catch (error) {
-        showConnectionError(error);
+        showError(statusBar, error.message);
         return;
     }
     if (result.sent > 0) {
@@ -1034,7 +827,7 @@ function sendMessage(event) {
 }
 
 function closePeerConnections() {
-    for (const peer of peerConnections.values()) {
+    for (const peer of myConManClass.peerConnections.values()) {
         peer.connection.close();
         if (peer.audioElement) {
             peer.audioElement.pause();
@@ -1042,7 +835,7 @@ function closePeerConnections() {
             peer.audioElement.remove();
         }
     }
-    peerConnections.clear();
+    myConManClass.peerConnections.clear();
     mediaTiles.clear();
     remoteMuted.clear();
     mediaGrid.replaceChildren();
@@ -1052,8 +845,7 @@ function closePeerConnections() {
 
 async function leaveRoom() {
     polling = false;
-    stopCoordinatorMonitoring();
-    roomEpoch++;
+    myConManClass.stopCoordinatorMonitoring();
     if (roomMenu.open) roomMenu.close();
     closePeerConnections();
     stopLocalMedia();
@@ -1069,9 +861,7 @@ async function leaveRoom() {
     document.querySelector(".shell").classList.remove("has-room");
     messageInput.disabled = true;
     sendButton.disabled = true;
-    clearError(entryError);
-    clearError(connectionError);
-    if (leaveError) showError(entryError, `Left this device, but the server could not close the room: ${leaveError}`);
+    if (leaveError) showError(statusBar, `Left this device, but the server could not close the room: ${leaveError}`);
 }
 
 document.querySelector("#create-room").addEventListener("click", createRoom);
@@ -1090,13 +880,20 @@ importJsonFile.addEventListener("change", handleMergedDataFileImport);
 serverButton.addEventListener("click", setServerRole);
 toggleAudioButton.addEventListener("click", () => toggleLocalMedia("audio"));
 toggleVideoButton.addEventListener("click", () => toggleLocalMedia("video"));
+scene.addEventListener('enter-vr', () => {
+    document.body.classList.add('vr-mode');
+});
+
+scene.addEventListener('exit-vr', () => {
+    document.body.classList.remove('vr-mode');
+});
 document.querySelector("#copy-code").addEventListener("click", async event => {
     try {
         await navigator.clipboard.writeText(myConManClass.roomCode);
         event.currentTarget.textContent = "Copied";
         setTimeout(() => { event.currentTarget.textContent = "Copy code"; }, 1600);
     } catch {
-        showConnectionError(new Error("Could not copy the code. Select and copy it manually."));
+        showError(statusBar, new Error("Could not copy the code. Select and copy it manually."));
     }
 });
 
@@ -1106,7 +903,7 @@ document.querySelector("#copy-invite-link").addEventListener("click", async even
         event.currentTarget.textContent = "Link copied";
         setTimeout(() => { event.currentTarget.textContent = "Copy invite link"; }, 1600);
     } catch {
-        showConnectionError(new Error("Could not copy the invite link. Open the link shown in the room panel manually."));
+        showError(statusBar, new Error("Could not copy the invite link. Open the link shown in the room panel manually."));
     }
 });
 
