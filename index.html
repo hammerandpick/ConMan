@@ -6,8 +6,9 @@
     <meta name="theme-color" content="#101827">
     <title>ConMan — connect your devices</title>
     <link id="theme-link" rel="stylesheet" href="./css/theme-basic/styles.css">
-    <script src="./js/qr.js" defer></script>
-    <script src="./js/app.js?v=10" defer></script>
+    <script src="./js/qr.js?v=2" defer></script>
+    <script src="./js/cmClass.js?v=10" defer></script>
+    <script src="./js/app.js?v=23" defer></script>
     <script src="./js/theme.js" defer></script>
 </head>
 <body onload="initTheme()">
@@ -33,7 +34,6 @@
                     <button class="button button-secondary" type="submit">Join 🚪</button>
                 </div>
             </form>
-            <p id="entry-error" class="error" role="alert" hidden></p>
         </section>
 
         <section id="connection" class="connection-card" hidden>
@@ -74,7 +74,6 @@
                     <input id="message-input" name="message" type="text" maxlength="4000" placeholder="Write a message…" autocomplete="off" disabled required>
                     <button id="send-message" class="button button-primary" type="submit" disabled>Send 📨</button>
                 </form>
-                <p id="connection-error" class="error" role="alert" hidden></p>
             </section>
 
             <dialog id="room-menu" class="room-menu room-menu-layer" aria-labelledby="room-menu-title">
@@ -113,7 +112,6 @@
                         <input id="device-name" name="device-name" type="text" maxlength="40" autocomplete="name" required>
                         <button class="button button-secondary" type="submit">Save device name</button>
                     </form>
-                    <p id="device-identity-error" class="error" role="alert" hidden></p>
                     <p id="device-identity-status" class="server-status" role="status" aria-live="polite"></p>
                 </section>
                 <section class="server-setting" aria-label="Shared JSON data">
@@ -124,7 +122,6 @@
                         <textarea id="json-data-input" rows="5" maxlength="20000" placeholder='{"key":"status","timestamp":1730000000000,"value":{"ready":true}}' required></textarea>
                         <button class="button button-secondary" type="submit">Send JSON update</button>
                     </form>
-                    <p id="json-data-error" class="error" role="alert" hidden></p>
                     <label for="json-data-output">Merged room data</label>
                     <pre id="json-data-output" class="json-data-output">[]</pre>
                     <div class="json-data-actions">
@@ -144,9 +141,11 @@
                 </div>
             </dialog>
         </section>
-
-        <footer>Up to 6 devices. Each device needs a modern browser and an internet connection.</footer>
     </main>
+    <footer class="status-bar">
+            <p>Up to 6 devices. Each device needs a modern browser and an internet connection.</p>
+            <p id="status-bar" class="error" role="alert" hidden></p>
+    </footer>
     <section id="theme-menu" class="card" aria-label="Theme menu">
         <data id="theme-menu-state" value="basic"></data>
         <form id="theme-form" class="theme-form">

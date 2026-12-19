@@ -1,18 +1,22 @@
 "use strict";
 
-(function () {
-    const dataCodewords = [0, 19, 34, 55, 80, 108, 136];
-    const errorCodewords = [0, 7, 10, 15, 20, 26, 18];
-    const dataBlockSizes = [[], [19], [34], [55], [80], [108], [68, 68]];
-    const alignmentCenters = [[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34]];
+class QRCodeGenerator {
+    constructor() {
+        this.dataCodewords = [0, 19, 34, 55, 80, 108, 136];
+        this.errorCodewords = [0, 7, 10, 15, 20, 26, 18];
+        this.dataBlockSizes = [[], [19], [34], [55], [80], [108], [68, 68]];
+        this.alignmentCenters = [[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34]];
+        this.quietZone = 4;
+        this.moduleScale = 8;
+    }
 
-    function appendBits(bits, value, length) {
+    appendBits(bits, value, length) {
         for (let index = length - 1; index >= 0; index--) {
             bits.push((value >>> index) & 1);
         }
     }
 
-    function multiply(a, b) {
+    multiply(a, b) {
         let product = 0;
         while (b !== 0) {
             if (b & 1) product ^= a;
@@ -23,16 +27,16 @@
         return product;
     }
 
-    function errorCorrection(data, degree) {
+    errorCorrection(data, degree) {
         const divisor = new Array(degree).fill(0);
         divisor[degree - 1] = 1;
         let root = 1;
         for (let index = 0; index < degree; index++) {
             for (let offset = 0; offset < degree; offset++) {
-                divisor[offset] = multiply(divisor[offset], root);
+                divisor[offset] = this.multiply(divisor[offset], root);
                 if (offset + 1 < degree) divisor[offset] ^= divisor[offset + 1];
             }
-            root = multiply(root, 2);
+            root = this.multiply(root, 2);
         }
 
         const remainder = new Array(degree).fill(0);
@@ -41,26 +45,26 @@
             remainder.shift();
             remainder.push(0);
             for (let index = 0; index < degree; index++) {
-                remainder[index] ^= multiply(divisor[index], factor);
+                remainder[index] ^= this.multiply(divisor[index], factor);
             }
         }
         return remainder;
     }
 
-    function encodeData(text) {
+    encodeData(text) {
         const bytes = Array.from(new TextEncoder().encode(text));
         let version = 1;
         for (; version <= 6; version++) {
-            if (4 + 8 + bytes.length * 8 <= dataCodewords[version] * 8) break;
+            if (4 + 8 + bytes.length * 8 <= this.dataCodewords[version] * 8) break;
         }
         if (version > 6) throw new RangeError("The invite link is too long to encode.");
 
         const bits = [];
-        appendBits(bits, 4, 4);
-        appendBits(bits, bytes.length, 8);
-        for (const byte of bytes) appendBits(bits, byte, 8);
-        const capacity = dataCodewords[version] * 8;
-        appendBits(bits, 0, Math.min(4, capacity - bits.length));
+        this.appendBits(bits, 4, 4);
+        this.appendBits(bits, bytes.length, 8);
+        for (const byte of bytes) this.appendBits(bits, byte, 8);
+        const capacity = this.dataCodewords[version] * 8;
+        this.appendBits(bits, 0, Math.min(4, capacity - bits.length));
         while (bits.length % 8 !== 0) bits.push(0);
 
         const data = [];
@@ -69,32 +73,32 @@
             for (let offset = 0; offset < 8; offset++) byte = (byte << 1) | bits[index + offset];
             data.push(byte);
         }
-        for (let pad = 0; data.length < dataCodewords[version]; pad++) {
+        for (let pad = 0; data.length < this.dataCodewords[version]; pad++) {
             data.push(pad % 2 === 0 ? 0xec : 0x11);
         }
 
         const blocks = [];
         let offset = 0;
-        for (const blockSize of dataBlockSizes[version]) {
+        for (const blockSize of this.dataBlockSizes[version]) {
             const block = data.slice(offset, offset + blockSize);
-            blocks.push({ data: block, ecc: errorCorrection(block, errorCodewords[version]) });
+            blocks.push({ data: block, ecc: this.errorCorrection(block, this.errorCodewords[version]) });
             offset += blockSize;
         }
         const codewords = [];
-        const longestBlock = Math.max(...dataBlockSizes[version]);
+        const longestBlock = Math.max(...this.dataBlockSizes[version]);
         for (let index = 0; index < longestBlock; index++) {
             for (const block of blocks) {
                 if (index < block.data.length) codewords.push(block.data[index]);
             }
         }
-        for (let index = 0; index < errorCodewords[version]; index++) {
+        for (let index = 0; index < this.errorCodewords[version]; index++) {
             for (const block of blocks) codewords.push(block.ecc[index]);
         }
         return { version, codewords };
     }
 
-    function createMatrix(text) {
-        const encoded = encodeData(text);
+    createMatrix(text) {
+        const encoded = this.encodeData(text);
         const size = encoded.version * 4 + 17;
         const modules = Array.from({ length: size }, () => new Array(size).fill(false));
         const functionModules = Array.from({ length: size }, () => new Array(size).fill(false));
@@ -122,8 +126,8 @@
         drawFinder(size - 7, 0);
         drawFinder(0, size - 7);
 
-        for (const centerY of alignmentCenters[encoded.version]) {
-            for (const centerX of alignmentCenters[encoded.version]) {
+        for (const centerY of this.alignmentCenters[encoded.version]) {
+            for (const centerX of this.alignmentCenters[encoded.version]) {
                 if (functionModules[centerY][centerX]) continue;
                 for (let dy = -2; dy <= 2; dy++) {
                     for (let dx = -2; dx <= 2; dx++) {
@@ -154,7 +158,7 @@
         setFunction(8, size - 8, true);
 
         const bits = [];
-        for (const byte of encoded.codewords) appendBits(bits, byte, 8);
+        for (const byte of encoded.codewords) this.appendBits(bits, byte, 8);
         let bitIndex = 0;
         for (let right = size - 1; right >= 1; right -= 2) {
             if (right === 6) right = 5;
@@ -174,23 +178,31 @@
         return modules;
     }
 
-    window.renderRoomQr = function (canvas, text) {
-        const matrix = createMatrix(text);
-        const quietZone = 4;
-        const moduleScale = 8;
-        const dimension = (matrix.length + quietZone * 2) * moduleScale;
+    render(canvas, text) {
+        if (!(canvas instanceof HTMLCanvasElement)) {
+            throw new TypeError("A canvas element is required to render the QR code.");
+        }
+
+        const matrix = this.createMatrix(text);
+        const dimension = (matrix.length + this.quietZone * 2) * this.moduleScale;
         canvas.width = dimension;
         canvas.height = dimension;
         const context = canvas.getContext("2d");
+        if (!context) throw new Error("Could not access the QR code canvas.");
         context.fillStyle = "#fff";
         context.fillRect(0, 0, dimension, dimension);
         context.fillStyle = "#111827";
         for (let y = 0; y < matrix.length; y++) {
             for (let x = 0; x < matrix.length; x++) {
                 if (matrix[y][x]) {
-                    context.fillRect((x + quietZone) * moduleScale, (y + quietZone) * moduleScale, moduleScale, moduleScale);
+                    context.fillRect(
+                        (x + this.quietZone) * this.moduleScale,
+                        (y + this.quietZone) * this.moduleScale,
+                        this.moduleScale,
+                        this.moduleScale
+                    );
                 }
             }
         }
-    };
-}());
+    }
+}
