@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<head>
+
+    <script type="JavaScript" lang="javascript">
+const data = [
+{ 'Key1': 'Value1', 'Key2': 'Value2' },
+{ 'Key3': 'Value3', 'Key4': 'Value4' }
+];
+
+const searchString = 'ue3';
+
+function filterJSON(arr, part) {
+return arr.filter(obj =>
+Object.keys(obj).some(key => obj[key].includes(part))
+);
+}
+
+console.log(filterJSON(data, searchString)); // Output: [{ 'Key3': 'Value3', 'Key4': 'Value4' }]        
+    </script>
+</head>
+<body>
+
+</body>
